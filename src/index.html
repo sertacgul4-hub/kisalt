@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kısalt</title>
+<link rel="stylesheet" href="shared/style.css">
+<style>
+:root{--band:#ff7a1a}
+.meter{margin-top:12px}
+.bar{height:10px;border-radius:99px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ok);border-radius:99px;transition:width .2s}
+.bar.over i{background:var(--bad)}
+.count{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;font-size:14px;margin-top:6px;color:var(--mut)}
+.count b{font-size:22px;color:var(--ink)}
+.count .over{color:var(--bad);font-weight:600}
+.lim{display:flex;gap:8px;flex-wrap:wrap}
+.lim input,.lim select{min-height:44px;border:1.5px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--bg);font-size:16px}
+.lim input{width:110px}
+.vars{margin-top:22px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
+.var{background:var(--card);border-radius:18px;padding:18px 20px;display:flex;flex-direction:column}
+.var h3{font-size:17px;margin-bottom:8px}
+.var p{white-space:pre-wrap;margin:0 0 12px;flex:1}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+ <div class="brand"><img src="icon.png" alt=""><div><h1>Kısalt</h1><p>Uzun metni karakter ya da satır sınırına sığdır.</p></div></div>
+ <button class="gear" id="gear" title="Yapay zekâ ayarları">Ayarlar <span class="pv"></span></button>
+</div></header>
+
+<main class="wrap">
+ <div class="banner" id="nokey" hidden><p><b>Sayaç anahtarsız da çalışır.</b> Kısaltma için bir API anahtarı ekle; Gemini anahtarı ücretsiz.</p><button class="btn or sm" data-open-settings>Anahtar ekle</button></div>
+
+ <div class="grid2" style="margin-top:18px">
+  <div class="pane">
+   <h2>Metin</h2>
+   <p class="hint" id="sample-note">Örnek metin, kendi metnini yapıştır.</p>
+   <textarea id="msg"></textarea>
+   <div class="meter"><div class="bar" id="bar"><i></i></div><div class="count"><span><b id="c">0</b> / <span id="l">400</span> <span id="u">karakter</span></span><span id="x"></span></div></div>
+   <div class="row"><button class="btn ghost sm" id="clear">Temizle</button><button class="btn ghost sm" id="undo" hidden>Önceki metne dön</button></div>
+  </div>
+  <div class="pane">
+   <h2>Sınır ve ton</h2>
+   <div class="fld"><span>Hazır sınırlar</span><div class="seg" id="presets"></div></div>
+   <div class="fld"><label for="lim-n">Sınır</label><div class="lim"><input id="lim-n" type="number" min="1" max="5000" value="400"><select id="lim-t" aria-label="Sınır türü"><option value="c">karakter</option><option value="l">satır</option></select></div></div>
+   <div class="fld"><span>Ton</span><div class="seg" id="tone"></div></div>
+   <div class="fld"><span>Dil</span><div class="seg" id="lang"></div></div>
+   <div class="row" style="margin-top:20px"><button class="btn or" id="go">Kısalt</button><button class="btn ghost" id="stop" hidden>Durdur</button><span class="status" id="st"></span></div>
+  </div>
+ </div>
+ <div class="vars" id="vars"></div>
+</main>
+
+<script src="shared/caki.js"></script>
+<script>
+{
+const {$,$$,esc,st,chars,lines,words,ai,copy}=Caki;
+const arr=a=>Array.isArray(a)?a:[];
+const paintKey=()=>{$('#nokey').hidden=ai.ready()};
+document.addEventListener('caki-ai',paintKey);paintKey();
+
+const PRESETS=[['LinkedIn notu',400,'c'],['X gönderisi',280,'c'],['SMS',160,'c'],['Instagram bio',150,'c'],['Çiçek kartı',8,'l']];
+const TONES=[['same','Aynı ton'],['formal','Daha resmi'],['warm','Daha samimi']];
+const LANGS=[['same','Aynı dil'],['tr','Türkçe'],['en','İngilizce']];
+let tone=st.get('kisalt-tone')||'same',lang=st.get('kisalt-lang')||'same';
+$('#presets').innerHTML=PRESETS.map((p,i)=>`<button data-p="${i}">${esc(p[0])} · ${p[1]}${p[2]==='l'?' satır':''}</button>`).join('');
+$('#tone').innerHTML=TONES.map(t=>`<button data-v="${t[0]}">${t[1]}</button>`).join('');
+$('#lang').innerHTML=LANGS.map(t=>`<button data-v="${t[0]}">${t[1]}</button>`).join('');
+const press=(id,v)=>$$(`#${id} button`).forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));
+press('tone',tone);press('lang',lang);
+$$('#tone button').forEach(b=>b.addEventListener('click',()=>{tone=b.dataset.v;st.set('kisalt-tone',tone);press('tone',tone)}));
+$$('#lang button').forEach(b=>b.addEventListener('click',()=>{lang=b.dataset.v;st.set('kisalt-lang',lang);press('lang',lang)}));
+
+const limN=$('#lim-n'),limT=$('#lim-t'),msg=$('#msg');
+const measure=(s,t)=>t==='l'?lines(s):chars(s);
+const unit=t=>t==='l'?'satır':'karakter';
+function setLimit(n,t){limN.value=n;limT.value=t;st.set('kisalt-lim',n+'|'+t);meter()}
+$$('#presets button').forEach(b=>b.addEventListener('click',()=>{const p=PRESETS[+b.dataset.p];setLimit(p[1],p[2])}));
+[limN,limT].forEach(el=>el.addEventListener('input',()=>{st.set('kisalt-lim',limN.value+'|'+limT.value);meter()}));
+function meter(){
+ const s=msg.value,t=limT.value,L=Math.max(1,+limN.value||1),n=measure(s,t),over=n>L;
+ $('#c').textContent=n;$('#l').textContent=L;$('#u').textContent=unit(t);
+ $('#bar').classList.toggle('over',over);$('#bar i').style.width=Math.min(100,n/L*100)+'%';
+ const x=$('#x');x.className=over?'over':'';
+ x.textContent=over?`${n-L} ${unit(t)} fazla`:`${L-n} kaldı · ${words(s)} kelime${t==='l'?' · '+chars(s)+' karakter':''}`;
+ $$('#presets button').forEach(b=>{const p=PRESETS[+b.dataset.p];b.setAttribute('aria-pressed',+limN.value===p[1]&&limT.value===p[2])});
+}
+const SAMPLE='Merhaba, ilanınızı gördüm ve gerçekten çok heyecanlandım çünkü uzun zamandır tam olarak böyle bir pozisyonda çalışmak istiyordum. Beş yılı aşkın süredir fintech alanında ürün yöneticisi olarak çalışıyorum; ödeme ürünlerinin yol haritasından lansmanına kadar her aşamasında yer aldım, mühendislik ve iş ekipleri arasında köprü oldum ve veriye dayalı kararlarla büyümeye katkı sağladım. Ekibinize nasıl değer katabileceğimi kısa bir görüşmede anlatmaktan memnuniyet duyarım. Zaman ayırdığınız için şimdiden teşekkür ederim, iyi çalışmalar dilerim.';
+const saved=st.get('kisalt-msg');
+msg.value=saved??SAMPLE;$('#sample-note').hidden=msg.value!==SAMPLE;
+const lim=(st.get('kisalt-lim')||'400|c').split('|');limN.value=lim[0];limT.value=lim[1]==='l'?'l':'c';
+msg.addEventListener('input',()=>{st.set('kisalt-msg',msg.value);$('#sample-note').hidden=true;meter()});
+meter();
+let prev=null;
+$('#clear').addEventListener('click',()=>{prev=msg.value;msg.value='';msg.dispatchEvent(new Event('input'));$('#undo').hidden=false;msg.focus()});
+$('#undo').addEventListener('click',()=>{if(prev!=null){msg.value=prev;msg.dispatchEvent(new Event('input'))}$('#undo').hidden=true});
+
+const prompt=(text,L,t,retry)=>`Aşağıdaki metni kısalt. Kesin sınır: en fazla ${L} ${t==='l'?'satır (satırlar \\n ile ayrılır, her satır makul uzunlukta)':'karakter (boşluklar ve noktalama dahil)'}. Sınırın biraz altında kal.${retry?' Önceki denemede seçenekler sınırı aştı; bu kez belirgin şekilde daha kısa yaz.':''}
+
+Kurallar:
+- Ana mesajı, isimleri, sayıları, tarihleri ve istekleri koru; dolgu ve tekrarları at.
+- Ton: ${{same:'orijinal tonu koru',formal:'daha resmi ve profesyonel',warm:'daha sıcak ve samimi'}[tone]}.
+- Dil: ${{same:'orijinal metnin dilinde yaz',tr:'Türkçe yaz',en:'İngilizce yaz'}[lang]}.
+- Orijinalde emoji yoksa emoji ekleme. Yazım ve noktalama kusursuz olsun.
+- Üç farklı seçenek ver: "Dengeli" (anlamı en çok koruyan), "Kısa ve net" (en kısa), "${tone==='formal'?'Resmi':tone==='warm'?'Samimi':'Akıcı'}" (doğal akan).
+
+Yalnızca şu JSON biçiminde yanıt ver: {"secenekler":[{"etiket":"","metin":""}]}
+
+METİN:
+"""
+${text}
+"""`;
+function render(list,L,t){
+ $('#vars').innerHTML=list.map((v,i)=>{const s=String(v.metin||''),n=measure(s,t),over=n>L;return`<article class="var"><h3>${esc(v.etiket||'Seçenek '+(i+1))}</h3><p>${esc(s)}</p><div class="bar${over?' over':''}"><i style="width:${Math.min(100,n/L*100)}%"></i></div><div class="count"><span><b>${n}</b> / ${L} ${unit(t)}</span><span class="${over?'over':''}">${over?'sınırı aşıyor':'sığıyor'}</span></div><div class="row"><button class="btn sm" data-c="${i}">Kopyala</button><button class="btn ghost sm" data-u="${i}">Metne aktar</button></div></article>`}).join('');
+ $$('[data-c]').forEach(b=>b.addEventListener('click',()=>copy(String(list[+b.dataset.c].metin||''),b)));
+ $$('[data-u]').forEach(b=>b.addEventListener('click',()=>{prev=msg.value;$('#undo').hidden=false;msg.value=String(list[+b.dataset.u].metin||'');msg.dispatchEvent(new Event('input'));scrollTo({top:0,behavior:'smooth'})}));
+}
+let ac=null;
+$('#go').addEventListener('click',async()=>{
+ const text=msg.value.trim(),t=limT.value,L=Math.max(1,+limN.value||1),s=$('#st');s.className='status';
+ if(!ai.ready()){Caki.openSettings();return}
+ if(!text){s.textContent='Önce bir metin yaz.';return}
+ ac=new AbortController();$('#go').disabled=true;$('#stop').hidden=false;s.textContent='Kısaltılıyor…';
+ try{
+  const get=async retry=>arr((await ai.json(prompt(text.slice(0,12000),L,t,retry),{signal:ac.signal}))?.secenekler).filter(v=>v&&v.metin);
+  let list=await get(false);
+  if(list.length&&list.every(v=>measure(String(v.metin),t)>L)){s.textContent='Sınır aşıldı, daha kısası isteniyor…';const l2=await get(true);if(l2.length)list=l2}
+  if(!list.length)throw new ai.AIError('Yanıt beklenen biçimde gelmedi, tekrar dene.');
+  render(list,L,t);s.textContent='';
+ }catch(e){s.className=e.code==='abort'?'status':'status err';s.textContent=e.message||'Bir sorun çıktı, tekrar dene.'}
+ finally{$('#go').disabled=false;$('#stop').hidden=true}
+});
+$('#stop').addEventListener('click',()=>ac?.abort());
+}
+</script>
+</body>
+</html>
